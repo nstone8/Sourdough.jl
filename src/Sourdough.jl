@@ -465,7 +465,7 @@ Build a `Block` representing a triangular
 function post(;kwargs...)
     #the z coordinates of our slices
     zcoords = range(start=zero(kwargs[:hbottom]),
-                    stop=kwargs[:hbottom]+kwargs[:hbeam],
+                    stop=kwargs[:hbottom], #used to go up to :hbottom + :hbeam
                     step=kwargs[:dslice])
     #`lengthpairs` will be a z => sidelength iterator
     lengthpairs = map(zcoords) do z
@@ -473,7 +473,7 @@ function post(;kwargs...)
                                    #we're underneath the beams
                                    #no undercut
                                    zero(kwargs[:wpost])
-                               else
+                               else #this will never run now
                                    #we're on top of the beams
                                    #the amount of 'overcut'
                                    #have to divide by tan(30) to account for how moving the edge
@@ -921,7 +921,7 @@ function scaffold(scaffolddir,kwargs::Dict)
                          kwargs[:hbottom]+kwargs[:htop],kwargs[:dslice],kwargs[:overlap],
                          kwargs[:cutangle])
         @info "hatching bumper"
-        bh = hatch(b,dhatch=kwargs[:dhatch],hatchdir=kwargs[:hatchdir],diroffset=pi/2)
+        bh = hatch(b,dhatch=kwargs[:dhatch],bottomdir=kwargs[:hatchdir],diroffset=pi/2)
         @info "compiling bumper"
         compbumper = CompiledGeometry(joinpath("scripts","bumper.gwl"),bh;laserpower=kwargs[:laserpower],scanspeed=kwargs[:scanspeed])
         #get the coordinates of all the posts and beams
@@ -1056,7 +1056,7 @@ function scaffold(scaffolddir,kwargs::Dict)
                 #hatch
                 @info "hatching kernel $i-$j"
                 hatched = hatch(mergedposts,
-                                dhatch=kwargs[:dhatch],hatchdir=kwargs[:hatchdir],
+                                dhatch=kwargs[:dhatch],bottomdir=kwargs[:hatchdir],
                                 diroffset=pi/2)
                 #i think we will always have hammocks to write
                 @info "compiling kernel $i-$j"                
@@ -1070,7 +1070,7 @@ function scaffold(scaffolddir,kwargs::Dict)
                     #slice
                     startpoint = mean(Tessen.boundbox(Tessen.slices(floorblock)[1][2])) * 1u"μm"
                     hamhatched = hatch(floorblock;dhatch=kwargs[:dhammockhatch],
-                                       hatchdir=2pi/3,diroffset=pi/3,
+                                       bottomdir=2pi/3,diroffset=pi/3,
                                        startpoint,
                                        diston=kwargs[:diston],distoff=kwargs[:distoff])
                     
