@@ -27,10 +27,6 @@ will be written to `"config.jl"`.
 - wbumper: width of the bumpers
 - fillet: fillet radius on xz and yz crossections of the posts and bumpers
 - wpost: post width
-- hbeam: beam height
-- lbeammax: maximum total beam length
-- maxseglength: maximum length of a single beam segment
-- keygap: closest point between the two halves of a beam before they are closed with a keystone
 - dhammockhatch: hammock hatching distance
 - dhatch: hatching distance for posts, beams and bumpers
 - laserpower: laser power for posts, beams and bumpers
@@ -54,35 +50,31 @@ will be written to `"config.jl"`.
 """
 function createconfig(filename="config.jl")
     config = """Dict(
-        :dfield => 1750u"µm",
-        :hbottom => 30u"µm",
-        :htop => 70u"µm",
+        :dfield => 1400u"µm",
+        :hbottom => 10u"µm",
+        :htop => 100u"µm",
         :chamfertop => pi/6,
         :cutangle => pi/6,
         :overlap => 10u"µm",
         :dslice => 1u"µm",
-        :nhammock => 5,
-        :dhammockslice => 280u"nm",
+        :nhammock => 10,
+        :dhammockslice => 1u"µm",
         :wbumper => 200u"µm",
-        :fillet => 20u"µm",
+        :fillet => 4u"µm",
         :wpost => 50u"µm",
-        :hbeam => 10u"µm",
-        :lbeammax => 150u"µm",
-        :maxseglength => 30u"µm",
-        :keygap => 20u"µm",
-        :dhammockhatch => 1u"µm",
+        :dhammockhatch => 300u"nm",
         :dhatch => 300u"nm",
         :laserpower => 50u"mW",
         :scanspeed => 50_000u"µm/s",
         :stagespeed => 100u"µm/s",
         :interfacepos => 10u"µm",
-        :hamscanspeed => 2_000u"µm/s",
+        :hamscanspeed => 50_000u"µm/s",
         :hamlaserpower => 50u"mW",
-        :w => 2,
-        :h1 => 3,
-        :h2 => 5,
-        :h3 => 3,
-        :hexsize => 50u"µm",
+        :w => 4,
+        :h1 => 6,
+        :h2 => 9,
+        :h3 => 6,
+        :hexsize => 100u"µm",
         :bumperfillet => 250u"µm",
         :bumperseglength => 500u"µm",
         :cornerdiff => 1,
@@ -1045,8 +1037,8 @@ function scaffold(scaffolddir,kwargs::Dict)
                 boundary = findhexboundary(convert(Vector{HexCoords},ourhams))
                 #need to move the boundary to account for the current objective position
                 boundary = [translate(b,-1*kernelcenter) for b in boundary]
-                #start from :hamoffset above the top of the beams
-                thisz = kwargs[:hbottom]+kwargs[:hbeam]+kwargs[:hamoffset]
+                #start from :hamoffset above the top of the posts
+                thisz = kwargs[:hbottom]+kwargs[:hamoffset]
                 slices = map(1:kwargs[:nhammock]) do _
                     toreturn = thisz => Tessen.Slice(boundary)
                     thisz += kwargs[:dhammockslice]
@@ -1070,7 +1062,7 @@ function scaffold(scaffolddir,kwargs::Dict)
                     #slice
                     startpoint = mean(Tessen.boundbox(Tessen.slices(floorblock)[1][2])) * 1u"μm"
                     hamhatched = hatch(floorblock;dhatch=kwargs[:dhammockhatch],
-                                       bottomdir=2pi/3,diroffset=pi/3,
+                                       bottomdir=0,diroffset=pi/3,
                                        startpoint,
                                        diston=kwargs[:diston],distoff=kwargs[:distoff])
                     
