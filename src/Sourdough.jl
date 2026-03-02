@@ -3,7 +3,7 @@ module Sourdough
 using Hexagons, Delica, Tessen, Unitful, Statistics, Meshes
 using LinearAlgebra, Ahmes
 import Base:convert
-import Tessen:HatchLine, pointalong, intersections
+import Tessen:HatchLine, children, pointalong, intersections
 
 export createconfig, scaffold, repjob, psweep, arrangescaffolds
 
@@ -80,8 +80,8 @@ function createconfig(filename="config.jl")
         :cornerdiff => 1,
         :hamoffset => 0u"µm",
         :hatchdir => 0,
-        :diston => 10u"µm",
-        :distoff => 10u"µm"
+        :diston => 2u"µm",
+        :distoff => 2u"µm"
     )
     """
     open(filename,"w") do io
@@ -174,7 +174,7 @@ function centroid end
 ```julia
 area(oc)
 ```
-Get the are of an `OffsetContour`
+Get the area of an `OffsetContour`
 """
 function area end
 
@@ -885,6 +885,40 @@ end
 
 """
 ```julia
+expandhexboundary(hb,amount)
+```
+
+Dialate the boundary returned by `findhexboundary`
+"""
+function expandhexboundary(hexboundary,amount)
+    #for each contour
+    map(hexboundary) do hb
+        #Get the vertices of the outline
+        hb_edges = children(hb)
+        hb_points = [be.p2 for be in hb_edges] * 1u"µm"
+
+        #use this to construct a filleted polygon. The fillet prevents the formation of
+        #intersecting edges when this outline is offset
+        filleted = polycontour(hb_points,1.1*amount)
+        #we only want to offset the straight edges (the arcedges are misbehaving due to
+        #the order the boundary was built in
+        filteredfillet = filter(children(filleted)) do edge
+            edge isa LineEdge
+        end
+        #do the offset
+        offset = OffsetContour.(filteredfillet,-amount,zero(amount))
+        #convert to a `Contour`
+        offset_c = convert.(Contour,offset;startcap=false,endcap=false)
+        #offset_c is a vector of contours. each contour has two edges,
+        #the first one is the one corresponding to the first offset arg
+        outeredges = [children(i)[1] for i in offset_c]
+        #now just build a contour of all the vertices in `outeredges`
+        vcat(([oe.p1, oe.p2] for oe in outeredges)...) * 1u"µm" |> polycontour
+    end
+end
+
+"""
+```julia
 scaffold(scaffolddir[, configfilename])
 scaffold(scaffolddir,configdict)
 ```
@@ -1020,7 +1054,20 @@ function scaffold(scaffolddir,kwargs::Dict)
                     #return true
                     isempty(thispostcoord) ? true : postdict[thispostcoord[1]]
                 end
+          
+                #hatch the posts
+                @info "hatching kernel $i-$j"
+                hatched = hatch(mergedposts,
+                                dhatch=kwargs[:dhatch],bottomdir=kwargs[:hatchdir],
+                                diroffset=pi/2)
+                #i think we will always have hammocks to write
+                @info "compiling kernel $i-$j"                
+                #compile
+                cg = CompiledGeometry(joinpath("scripts","kernel_($i-$j).gwl"),hatched;laserpower=kwargs[:laserpower],scanspeed=kwargs[:scanspeed])
+                cg = translate(cg,[kernelcenter...,zero(kernelcenter[1])])
+                push!(kernels,cg)
 
+                #figure out our hammocks
                 ourhams = filter(pc.hexcoords) do h
                     all(h.verts) do v
                         supportwritten(v)
@@ -1035,29 +1082,19 @@ function scaffold(scaffolddir,kwargs::Dict)
                 end
                 
                 boundary = findhexboundary(convert(Vector{HexCoords},ourhams))
-                #need to move the boundary to account for the current objective position
-                boundary = [translate(b,-1*kernelcenter) for b in boundary]
-                #start from :hamoffset above the top of the posts
-                thisz = kwargs[:hbottom]+kwargs[:hamoffset]
-                slices = map(1:kwargs[:nhammock]) do _
-                    toreturn = thisz => Tessen.Slice(boundary)
-                    thisz += kwargs[:dhammockslice]
-                    return toreturn
-                end
-                floorblock = Block(slices...)                
-                #hatch
-                @info "hatching kernel $i-$j"
-                hatched = hatch(mergedposts,
-                                dhatch=kwargs[:dhatch],bottomdir=kwargs[:hatchdir],
-                                diroffset=pi/2)
-                #i think we will always have hammocks to write
-                @info "compiling kernel $i-$j"                
-                #compile
-                cg = CompiledGeometry(joinpath("scripts","kernel_($i-$j).gwl"),hatched;laserpower=kwargs[:laserpower],scanspeed=kwargs[:scanspeed])
-                cg = translate(cg,[kernelcenter...,zero(kernelcenter[1])])
-                push!(kernels,cg)
-                
                 if !isempty(boundary)
+                    #expand this to get some overlap
+                    boundary = expandhexboundary(boundary,kwargs[:overlap]/2)
+                    #need to move the boundary to account for the current objective position
+                    boundary = [translate(b,-1*kernelcenter) for b in boundary]
+                    #start from :hamoffset above the top of the posts
+                    thisz = kwargs[:hbottom]+kwargs[:hamoffset]
+                    slices = map(1:kwargs[:nhammock]) do _
+                        toreturn = thisz => Tessen.Slice(boundary)
+                        thisz += kwargs[:dhammockslice]
+                        return toreturn
+                    end
+                    floorblock = Block(slices...)      
                     #start seeding all hatchlines from the center of the bounding box of the first
                     #slice
                     startpoint = mean(Tessen.boundbox(Tessen.slices(floorblock)[1][2])) * 1u"μm"
