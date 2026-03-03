@@ -47,6 +47,7 @@ will be written to `"config.jl"`.
 - hatchdir: direction of the bottommost hatch lines
 - diston: solid distance for vented sections
 - distoff: empty distance for vented sections
+- hamoverlap: amount to overlap neighboring regions of hammocks
 """
 function createconfig(filename="config.jl")
     config = """Dict(
@@ -81,7 +82,8 @@ function createconfig(filename="config.jl")
         :hamoffset => 0u"µm",
         :hatchdir => 0,
         :diston => 2u"µm",
-        :distoff => 2u"µm"
+        :distoff => 2u"µm",
+        :hamoverlap => 20u"µm"
     )
     """
     open(filename,"w") do io
@@ -1084,7 +1086,7 @@ function scaffold(scaffolddir,kwargs::Dict)
                 boundary = findhexboundary(convert(Vector{HexCoords},ourhams))
                 if !isempty(boundary)
                     #expand this to get some overlap
-                    boundary = expandhexboundary(boundary,kwargs[:overlap]/2)
+                    boundary = expandhexboundary(boundary,kwargs[:hamoverlap]/2)
                     #need to move the boundary to account for the current objective position
                     boundary = [translate(b,-1*kernelcenter) for b in boundary]
                     #start from :hamoffset above the top of the posts
