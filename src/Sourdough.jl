@@ -987,13 +987,13 @@ function scaffold(scaffolddir,kwargs::Dict)
         #collect all the kernel centers we are going to use so we can reverse the spiral
         #I know I'm copy-pasting from the main kernel building loop in a way that is hacky
         #but the Danes are here and I want a working job
-        kcvec=[]
+        ringvec=[]
         for (i,ring) in enumerate(kcgen)
             emptyring = true
-            for (j,kernelcenter) in enumerate(ring)
+            for kernelcenter in ring
                 coordinkernel(c) = norm(c - kernelcenter) <= rkernel
                 #we may need to worry about big posts being outside the FOV at some point
-                ourposts = filter(keys(postdict)|>collect) do pi
+                ourposts = filter(keys(postdict) |> collect) do pi
                     coordinkernel(pi.p)
                 end
                 if !isempty(ourposts)
@@ -1003,119 +1003,130 @@ function scaffold(scaffolddir,kwargs::Dict)
                 end
             end
             if !emptyring
-                push!(kcvec,(i,ring))
+                push!(ringvec,ring)
             else
                 break
             end
         end
+
+        kcvec = vcat(map(ringvec) do ring
+                         collect(ring)
+                     end...)
         
-        for (i,ring) in reverse(kcvec)
-            emptyring = true
-            for (j,kernelcenter) in enumerate(ring)
-                @info "kernel $j on ring $i"
-                #find all the unwritten posts in range
-                coordinkernel(c) = norm(c - kernelcenter) <= rkernel
-                #we may need to worry about big posts being outside the FOV at some point
-                ourposts = filter(keys(postdict)|>collect) do pi
-                    coordinkernel(pi.p)
-                end
-                if !isempty(ourposts)
-                    emptyring = false
-                else
-                    continue
-                end
-                #build blocks for all these posts
-                postblocks = map(ourposts) do p_i
-                    if postdict[p_i]
-                        #already wrote this one
-                        return nothing
-                    end
-                    #mark as written
-                    postdict[p_i] = true
-                    #first do the rotation
-                    rotpost = rotate(genericpost,p_i.lefttilt ? pi/6 : -pi/6,preserveframe=true)
-                    #then translate
-                    translate(rotpost,p_i.p - kernelcenter,preserveframe=true)
-                end
-                #merge
-                filter!(postblocks) do pb
-                    !isnothing(pb)
-                end
-                
-                #no need to merge if there's one or zero posts
-                mergedposts = (length(postblocks)>1) ? merge(postblocks...) : postblocks
-                
-                #helper function to see if a hex vertex has it's support written
-                function supportwritten(vertex)
-                    thispostcoord = filter(keys(postdict)  |> collect) do pk
-                        #use isapprox to compare coordinates elementwise to avoid numerical precision issues
-                        all(isapprox(c,v) for (c,v) in zip(pk.p,vertex))
-                    end
-                    @assert length(thispostcoord) <= 1
-                    #if thispostcoord is empty, that means that post is an attachment point, so we can
-                    #return true
-                    isempty(thispostcoord) ? true : postdict[thispostcoord[1]]
-                end
-          
-                #hatch the posts
-                @info "hatching kernel $i-$j"
-                hatched = hatch(mergedposts,
-                                dhatch=kwargs[:dhatch],bottomdir=kwargs[:hatchdir],
-                                diroffset=pi/2)
-                #i think we will always have hammocks to write
-                @info "compiling kernel $i-$j"                
-                #compile
-                cg = CompiledGeometry(joinpath("scripts","kernel_($i-$j).gwl"),hatched;laserpower=kwargs[:laserpower],scanspeed=kwargs[:scanspeed])
-                cg = translate(cg,[kernelcenter...,zero(kernelcenter[1])])
-                push!(kernels,cg)
-
-                #figure out our hammocks
-                ourhams = filter(pc.hexcoords) do h
-                    all(h.verts) do v
-                        supportwritten(v)
-                    end
-                end
-
-                #remove these hammocks from pc.hexcoords so we don't rewrite
-                filter!(pc.hexcoords) do h
-                    !all(h.verts) do v
-                        supportwritten(v)
-                    end
-                end
-                
-                boundary = findhexboundary(convert(Vector{HexCoords},ourhams))
-                if !isempty(boundary)
-                    #expand this to get some overlap
-                    boundary = expandhexboundary(boundary,kwargs[:hamoverlap]/2)
-                    #need to move the boundary to account for the current objective position
-                    boundary = [translate(b,-1*kernelcenter) for b in boundary]
-                    #start from :hamoffset above the top of the posts
-                    thisz = kwargs[:hbottom]+kwargs[:hamoffset]
-                    slices = map(1:kwargs[:nhammock]) do _
-                        toreturn = thisz => Tessen.Slice(boundary)
-                        thisz += kwargs[:dhammockslice]
-                        return toreturn
-                    end
-                    floorblock = Block(slices...)      
-                    #start seeding all hatchlines from the center of the bounding box of the first
-                    #slice
-                    startpoint = mean(Tessen.boundbox(Tessen.slices(floorblock)[1][2])) * 1u"μm"
-                    hamhatched = hatch(floorblock;dhatch=kwargs[:dhammockhatch],
-                                       bottomdir=0,diroffset=pi/3,
-                                       startpoint,
-                                       diston=kwargs[:diston],distoff=kwargs[:distoff])
-                    
-                    ch = CompiledGeometry(joinpath("scripts","kernel_($i-$j)_hammocks.gwl"),hamhatched;laserpower=kwargs[:hamlaserpower],scanspeed=kwargs[:hamscanspeed])
-                    ch = translate(ch,[kernelcenter...,zero(kernelcenter[1])])
-                    push!(kernels,ch)
-                end
-                lastcenter=kernelcenter
+        #we want to print half the scaffolds while spiraling in and then half when spiraling out
+        (oddk,evenk) = map([isodd,iseven]) do f
+            withindices = filter(enumerate(kcvec) |> collect) do (i,_)
+                f(i)
             end
-            if emptyring
-                #if we didn't find any posts in this ring
-                break
+            #strip the indices
+            map(withindices) do (_,x)
+                x
             end
         end
+        
+
+        for (j,kernelcenter) in enumerate(vcat(reverse(evenk),oddk))
+            @info "kernel $j"
+            #find all the unwritten posts in range
+            coordinkernel(c) = norm(c - kernelcenter) <= rkernel
+            #we may need to worry about big posts being outside the FOV at some point
+            ourposts = filter(keys(postdict)|>collect) do pi
+                coordinkernel(pi.p)
+            end
+                
+            #build blocks for all these posts
+            postblocks = map(ourposts) do p_i
+                if postdict[p_i]
+                    #already wrote this one
+                    return nothing
+                end
+                #mark as written
+                postdict[p_i] = true
+                #first do the rotation
+                rotpost = rotate(genericpost,p_i.lefttilt ? pi/6 : -pi/6,preserveframe=true)
+                #then translate
+                translate(rotpost,p_i.p - kernelcenter,preserveframe=true)
+            end
+            #merge
+            filter!(postblocks) do pb
+                !isnothing(pb)
+            end
+
+            #if we wrote no new posts we should move to the next kernel
+            if isempty(postblocks)
+                continue
+            end
+            
+            #no need to merge if there's one or zero posts
+            mergedposts = (length(postblocks)>1) ? merge(postblocks...) : postblocks
+            
+            #helper function to see if a hex vertex has it's support written
+            function supportwritten(vertex)
+                thispostcoord = filter(keys(postdict)  |> collect) do pk
+                    #use isapprox to compare coordinates elementwise to avoid numerical precision issues
+                    all(isapprox(c,v) for (c,v) in zip(pk.p,vertex))
+                end
+                @assert length(thispostcoord) <= 1
+                #if thispostcoord is empty, that means that post is an attachment point, so we can
+                #return true
+                isempty(thispostcoord) ? true : postdict[thispostcoord[1]]
+            end
+            
+            #hatch the posts
+            @info "hatching kernel $j"
+            hatched = hatch(mergedposts,
+                            dhatch=kwargs[:dhatch],bottomdir=kwargs[:hatchdir],
+                            diroffset=pi/2)
+            #i think we will always have hammocks to write
+            @info "compiling kernel $j"                
+            #compile
+            cg = CompiledGeometry(joinpath("scripts","kernel_$j.gwl"),hatched;laserpower=kwargs[:laserpower],scanspeed=kwargs[:scanspeed])
+            cg = translate(cg,[kernelcenter...,zero(kernelcenter[1])])
+            push!(kernels,cg)
+
+            #figure out our hammocks
+            ourhams = filter(pc.hexcoords) do h
+                all(h.verts) do v
+                    supportwritten(v)
+                end
+            end
+
+            #remove these hammocks from pc.hexcoords so we don't rewrite
+            filter!(pc.hexcoords) do h
+                !all(h.verts) do v
+                    supportwritten(v)
+                end
+            end
+            
+            boundary = findhexboundary(convert(Vector{HexCoords},ourhams))
+            if !isempty(boundary)
+                #expand this to get some overlap
+                boundary = expandhexboundary(boundary,kwargs[:hamoverlap]/2)
+                #need to move the boundary to account for the current objective position
+                boundary = [translate(b,-1*kernelcenter) for b in boundary]
+                #start from :hamoffset above the top of the posts
+                thisz = kwargs[:hbottom]+kwargs[:hamoffset]
+                slices = map(1:kwargs[:nhammock]) do _
+                    toreturn = thisz => Tessen.Slice(boundary)
+                    thisz += kwargs[:dhammockslice]
+                    return toreturn
+                end
+                floorblock = Block(slices...)      
+                #start seeding all hatchlines from the center of the bounding box of the first
+                #slice
+                startpoint = mean(Tessen.boundbox(Tessen.slices(floorblock)[1][2])) * 1u"μm"
+                hamhatched = hatch(floorblock;dhatch=kwargs[:dhammockhatch],
+                                   bottomdir=0,diroffset=pi/3,
+                                   startpoint,
+                                   diston=kwargs[:diston],distoff=kwargs[:distoff])
+                
+                ch = CompiledGeometry(joinpath("scripts","kernel_$(j)_hammocks.gwl"),hamhatched;laserpower=kwargs[:hamlaserpower],scanspeed=kwargs[:hamscanspeed])
+                ch = translate(ch,[kernelcenter...,zero(kernelcenter[1])])
+                push!(kernels,ch)
+            end
+            lastcenter=kernelcenter
+        end
+
         return kernels
     end
     GWLJob(joinpath(scaffolddir,"scaffold.gwl"),kernels...;stagespeed=kwargs[:stagespeed],interfacepos=kwargs[:interfacepos])
